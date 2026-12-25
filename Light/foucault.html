@@ -352,12 +352,13 @@ function computePostMirror(angle0, angleR) {
 }
 
 function computePath(spawn) {
-    const angle0 = getMirrorAngle(spawn);
+    // The first bounce uses the mirror's angle when the light reaches it (after leg 1), not when it leaves the source.
     if (MODE === 'water') {
         // Water mode: split each leg for the tube
         const R = v(MIRROR_X, MIRROR_CY);
         const leg1Split = splitSegForWater({s:v(SRC.x,SRC.y), e:R, dur:DIAG_DIST/SIM_SPEED});
         const leg1Dur = segDur(leg1Split);
+        const angle0 = getMirrorAngle(spawn + leg1Dur);
         let n0 = mirrorNormal(angle0);
         const inDir = vnorm(vsub(R, SRC));
         if (vdot(inDir,n0) > 0) n0 = vsc(n0,-1);
@@ -395,6 +396,7 @@ function computePath(spawn) {
         return [...leg1Split, ...leg2Split, ...leg3Split, ...leg4Split];
     } else {
         // Rotate / spin: no water splitting
+        const angle0 = getMirrorAngle(spawn + LEG1_DUR);
         const timeAtReturn = spawn + LEG1_DUR * 3;
         const angleR = getMirrorAngle(timeAtReturn);
         const leg1 = {s:v(SRC.x,SRC.y), e:v(MIRROR_X,MIRROR_CY), dur:LEG1_DUR};
