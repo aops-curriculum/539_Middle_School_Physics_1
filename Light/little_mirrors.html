@@ -19,6 +19,7 @@
 <script>
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
+
 const showReflAnglesChk = document.getElementById('showReflAngles');
 if (new URLSearchParams(location.search).get('angles') === 'false') {
     showReflAnglesChk.parentElement.parentElement.style.display = 'none';
@@ -30,20 +31,22 @@ let SCREEN_X;  // x position of the vertical projection screen
 
 // Supply box — dynamically positioned at bottom-centre
 const BOX_W = 110, BOX_H = 110;
-function getMirrorBox() { return { x: W / 2 - BOX_W / 2, y: H - BOX_H - 20, w: BOX_W, h: BOX_H }; }
+function getMirrorBox() { return { x: W / 2 - BOX_W / 2 - 50, y: H - BOX_H - 20, w: BOX_W, h: BOX_H }; }
 
 // Ice cream geometry relative to cone center (cx, cy)
-const TIP_DY  =  33.75;   // 45 * 0.75
-const TOP_DY  = -59.25;   // -79 * 0.75
+const TIP_DY  =  22.5;
+const TOP_DY  = -39.5;
 const CONE_SPAN = TIP_DY - TOP_DY;
 
-// Mirror constants — 75% the length of the original small mirrors
-const MIRROR_LEN  = 13.125;
+// Mirror constants
+const MIRROR_LEN  = 35;
 const MIRROR_HALF = MIRROR_LEN / 2;
 const HANDLE_R    = 6;
-const BODY_R      = 14;
+const BODY_R      = 16;
+const BTN_R       = 10;
+const ROT_STEP    = Math.PI / 2880;
 
-const SNAP_THRESHOLD = 12;
+const SNAP_THRESHOLD = 15;
 
 // Mirror state
 let mirrors       = [];
@@ -51,6 +54,50 @@ let nextId        = 0;
 let drag          = null;
 let snaps         = [];
 let coneDrag      = null;
+let rotBtns       = [];
+let rotHoldMeta   = null;
+let rotHoldDelay  = null;
+let rotHoldIntv   = null;
+
+// Reflection angles overlay toggle
+let showReflAngles = false;
+
+// ─────────────────────────────────────────────
+//  Kepler easter egg state
+// ─────────────────────────────────────────────
+const KEPLER_QUOTES = [
+  "Exquisite alignment! You keep arranging faceted mirrors like this, and someday they'll be launching giant golden telescopes into space to peer at the dawn of time.",
+  "Huzzah, the rays converge! It's an absolute masterpiece of catadioptric trickery. You've wrangled these flat planes into a curve so beautifully I might need to rewrite my entire optics treatise!",
+  "By the heavens, you've actually done it! I'd inspect your handiwork a bit closer, but with my notoriously terrible eyesight, I'd probably just bump my nose on the glass.",
+  "Perfect focus! I haven't seen data line up this beautifully since I finally figured out Mars's elliptical orbit. Take this secret word before Tycho Brahe's ghost tries to steal your credit.",
+  "Magnificent! You've proved that optics is really just geometry with a flair for the dramatic. The conic sections bow to your mirror-placing prowess!"
+];
+const OVERLAP_TOL = 20;
+let keplerState = { active: false, alpha: 0, quote: '' };
+
+function startRotateHold(mirrorId, dir) {
+  stopRotateHold();
+  rotHoldMeta  = { mirrorId, dir };
+  applyRotate();
+  rotHoldDelay = setTimeout(() => {
+    rotHoldIntv = setInterval(applyRotate, 40);
+  }, 350);
+}
+
+function applyRotate() {
+  if (!rotHoldMeta) return;
+  const m = mirrors.find(m => m.id === rotHoldMeta.mirrorId);
+  if (m) {
+    m.angle += rotHoldMeta.dir * ROT_STEP;
+    applySnapConstraints(m.id);
+  }
+}
+
+function stopRotateHold() {
+  clearTimeout(rotHoldDelay);
+  clearInterval(rotHoldIntv);
+  rotHoldDelay = rotHoldIntv = rotHoldMeta = null;
+}
 
 // ─────────────────────────────────────────────
 //  Layout helpers
@@ -91,9 +138,9 @@ function drawIceCream(c2, cx, cy, alpha) {
   c2.save();
   if (alpha !== undefined) c2.globalAlpha = alpha;
 
-  // Apply 3/4-size scaling around the cone center
+  // Apply half-size scaling around the cone center
   c2.translate(cx, cy);
-  c2.scale(0.75, 0.75);
+  c2.scale(0.5, 0.5);
   c2.translate(-cx, -cy);
 
   // ── Cone ──
@@ -233,8 +280,8 @@ function drawMirror(m, showHandles) {
   ctx.strokeStyle = 'rgba(255,255,255,0.7)';
   ctx.lineWidth   = 0.7;
   ctx.beginPath();
-  ctx.moveTo(-MIRROR_HALF + 2, -0.5);
-  ctx.lineTo( MIRROR_HALF - 2, -0.5);
+  ctx.moveTo(-MIRROR_HALF + 3, -0.5);
+  ctx.lineTo( MIRROR_HALF - 3, -0.5);
   ctx.stroke();
 
   ctx.restore();
@@ -360,6 +407,49 @@ function detectSnaps(droppedId) {
 }
 
 // ─────────────────────────────────────────────
+//  Angle helpers
+// ─────────────────────────────────────────────
+function angDegsFromHorizontal(angle) {
+  let deg = (angle * 180 / Math.PI) % 180;
+  if (deg < 0) deg += 180;
+  return deg;
+}
+
+function drawRotateButtons(m) {
+  const ccwX = m.cx - 15, ccwY = m.cy - 18;
+  const  cwX = m.cx + 15,  cwY = m.cy - 18;
+
+  for (const [bx, by, label] of [[ccwX, ccwY, '↺'], [cwX, cwY, '↻']]) {
+    ctx.fillStyle    = 'rgba(20,40,80,0.88)';
+    ctx.strokeStyle  = '#4a90d9';
+    ctx.lineWidth    = 1.2;
+    ctx.beginPath();
+    ctx.arc(bx, by, BTN_R, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle    = '#d0e8ff';
+    ctx.font         = '11px Arial';
+    ctx.textAlign    = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx, by + 0.5);
+    ctx.textBaseline = 'alphabetic';
+  }
+
+  const deg = angDegsFromHorizontal(m.angle);
+  const label = deg.toFixed(1) + '°';
+  ctx.fillStyle    = 'rgba(180,210,255,0.85)';
+  ctx.font         = 'bold 11px Arial';
+  ctx.textAlign    = 'right';
+  ctx.textBaseline = 'middle';
+  const labelX = m.cx - MIRROR_HALF * Math.abs(Math.cos(m.angle)) - 8;
+  ctx.fillText(label, labelX, m.cy);
+  ctx.textBaseline = 'alphabetic';
+
+  return { ccwX, ccwY, cwX, cwY };
+}
+
+// ─────────────────────────────────────────────
 //  Shared rounded-rect path helper
 // ─────────────────────────────────────────────
 function drawRoundedRect(bx, by, bw, bh, br) {
@@ -400,6 +490,50 @@ function drawMirrorBox() {
   ctx.font      = '10px Arial';
   ctx.textAlign = 'center';
   ctx.fillText('drag to place', B.x + B.w / 2, B.y + B.h - 7);
+}
+
+// ─────────────────────────────────────────────
+//  Reflection angles overlay
+// ─────────────────────────────────────────────
+function drawReflAngles(active) {
+  const tipPt = { x: cone.x, y: cone.y + TIP_DY };
+  const topPt = { x: cone.x, y: cone.y + TOP_DY };
+
+  for (const m of active) {
+    const nx = -Math.sin(m.angle), ny = Math.cos(m.angle);
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(100,230,100,0.5)';
+    ctx.lineWidth   = 1;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(m.cx - nx * 50, m.cy - ny * 50);
+    ctx.lineTo(m.cx + nx * 50, m.cy + ny * 50);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    let labelOff = 0;
+    for (const [srcPt, color] of [[tipPt, '#CD6020'], [topPt, '#CC0000']]) {
+      const toM = normalize({ x: m.cx - srcPt.x, y: m.cy - srcPt.y });
+      const dot = toM.x * nx + toM.y * ny;
+      const angleDeg = Math.acos(Math.abs(dot)) * 180 / Math.PI;
+      const sideSign = dot < 0 ? 1 : -1;
+      ctx.save();
+      ctx.fillStyle    = color;
+      ctx.font         = 'bold 10px Arial';
+      ctx.textAlign    = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.globalAlpha  = 0.9;
+      ctx.fillText(
+        angleDeg.toFixed(1) + '°',
+        m.cx + sideSign * nx * 30,
+        m.cy + sideSign * ny * 30 + labelOff
+      );
+      ctx.restore();
+      labelOff += 13;
+    }
+  }
 }
 
 // ─────────────────────────────────────────────
@@ -464,7 +598,7 @@ function computeRay(sourcePt, m) {
   const reflDir  = reflect(toMirrorDir, n);
   const screenHit = rayScreenHit({ x: m.cx, y: m.cy }, reflDir);
 
-  return { toMirrorDir, reflDir, screenHit, n };
+  return { toMirrorDir, reflDir, screenHit };
 }
 
 // ─────────────────────────────────────────────
@@ -478,38 +612,259 @@ function drawSegment(x1, y1, x2, y2) {
 }
 
 // ─────────────────────────────────────────────
-//  Draw reflection angle arcs
+//  Kepler Easter Egg helpers
 // ─────────────────────────────────────────────
-function drawReflectionAngles(m, incDir, reflDir, n) {
-  const cx = m.cx, cy = m.cy;
-  const arcR = 18;
+function checkKeplerCondition(hits) {
+  const valid = hits.filter(h => h.tipHit && h.topHit);
+  if (valid.length < 5) { keplerState.active = false; return; }
+  const tipYs = valid.map(h => h.tipHit.y);
+  const topYs = valid.map(h => h.topHit.y);
+  const aligned = (Math.max(...tipYs) - Math.min(...tipYs)) < OVERLAP_TOL
+               && (Math.max(...topYs) - Math.min(...topYs)) < OVERLAP_TOL;
+  if (aligned && !keplerState.active) {
+    keplerState.active = true;
+    keplerState.quote = KEPLER_QUOTES[Math.floor(Math.random() * KEPLER_QUOTES.length)];
+  } else if (!aligned) {
+    keplerState.active = false;
+  }
+}
 
-  // Angle of the normal (pointing away from incoming ray side)
-  const nAngle = Math.atan2(n.y, n.x);
-
-  // Incident ray comes FROM sourcePt TO mirror, so the incoming direction at mirror
-  // is incDir (already normalized). The angle of incDir from +x axis:
-  const incAngle  = Math.atan2(incDir.y, incDir.x);
-  const reflAngle = Math.atan2(reflDir.y, reflDir.x);
-
+function wrapText(text, maxWidth, font) {
   ctx.save();
+  ctx.font = font;
+  const words = text.split(' ');
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const test = line ? line + ' ' + word : word;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+  ctx.restore();
+  return lines;
+}
+
+function drawKeplerPortrait(px, py, pw, ph, alpha) {
+  const w = pw, h = ph;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(px, py);
+
+  // Oval gold frame
+  ctx.fillStyle = '#1a1208';
+  ctx.strokeStyle = '#c8a830';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(w/2, h/2, w/2 - 1, h/2 - 1, 0, 0, Math.PI*2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Clip to oval interior and draw figure
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(w/2, h/2, w/2 - 4, h/2 - 4, 0, 0, Math.PI*2);
+  ctx.clip();
+
+  ctx.fillStyle = '#120e06';
+  ctx.fillRect(0, 0, w, h);
+
+  // Coat / dark doublet
+  ctx.fillStyle = '#1a1510';
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  ctx.lineTo(w*0.18, h*0.73); ctx.lineTo(w*0.45, h*0.78);
+  ctx.lineTo(w*0.55, h*0.78); ctx.lineTo(w*0.82, h*0.73);
+  ctx.lineTo(w, h);
+  ctx.closePath(); ctx.fill();
+
+  // Ruff collar — alternating loops
+  ctx.fillStyle = '#e8e0c8'; ctx.strokeStyle = '#c0b090'; ctx.lineWidth = 0.5;
+  for (let i = 0; i < 9; i++) {
+    const t = (i + 0.5) / 9;
+    const rx = w*0.10 + t*w*0.80;
+    const ry = h*0.73 + (i % 2 === 0 ? -h*0.03 : h*0.01);
+    ctx.beginPath();
+    ctx.ellipse(rx, ry, w*0.065, h*0.048, 0, 0, Math.PI*2);
+    ctx.fill(); ctx.stroke();
+  }
+
+  // Neck
+  ctx.fillStyle = '#c89060';
+  ctx.fillRect(w*0.42, h*0.575, w*0.16, h*0.17);
+
+  // Face
+  ctx.fillStyle = '#c89060';
+  ctx.beginPath();
+  ctx.ellipse(w/2, h*0.40, w*0.23, h*0.21, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  // Side hair / top hair
+  ctx.fillStyle = '#2a1808';
+  ctx.beginPath(); ctx.ellipse(w*0.26, h*0.42, w*0.09, h*0.13, -0.3, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(w*0.74, h*0.42, w*0.09, h*0.13,  0.3, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(w/2, h*0.24, w*0.24, h*0.08, 0, 0, Math.PI*2); ctx.fill();
+
+  // Wide-brimmed hat — crown
+  ctx.fillStyle = '#150e05';
+  ctx.beginPath();
+  ctx.moveTo(w*0.23, h*0.22); ctx.lineTo(w*0.21, h*0.06);
+  ctx.lineTo(w*0.79, h*0.06); ctx.lineTo(w*0.77, h*0.22);
+  ctx.closePath(); ctx.fill();
+  // brim
+  ctx.beginPath(); ctx.ellipse(w/2, h*0.22, w*0.46, h*0.06, 0, 0, Math.PI*2); ctx.fill();
+  // top
+  ctx.beginPath(); ctx.ellipse(w/2, h*0.06, w*0.28, h*0.035, 0, 0, Math.PI*2); ctx.fill();
+
+  // Eye whites
+  ctx.fillStyle = '#f0e0c0';
+  ctx.beginPath(); ctx.ellipse(w*0.39, h*0.38, w*0.06,  h*0.030, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(w*0.61, h*0.38, w*0.06,  h*0.030, 0, 0, Math.PI*2); ctx.fill();
+  // Irises
+  ctx.fillStyle = '#241808';
+  ctx.beginPath(); ctx.ellipse(w*0.39, h*0.38, w*0.035, h*0.025, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(w*0.61, h*0.38, w*0.035, h*0.025, 0, 0, Math.PI*2); ctx.fill();
+  // Highlights
+  ctx.fillStyle = 'rgba(255,255,255,0.6)';
+  ctx.beginPath(); ctx.arc(w*0.378, h*0.372, w*0.014, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(w*0.598, h*0.372, w*0.014, 0, Math.PI*2); ctx.fill();
+
+  // Eyebrows
+  ctx.strokeStyle = '#2a1808'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(w*0.32, h*0.34); ctx.quadraticCurveTo(w*0.40, h*0.31, w*0.46, h*0.34); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(w*0.54, h*0.34); ctx.quadraticCurveTo(w*0.60, h*0.31, w*0.68, h*0.34); ctx.stroke();
+
+  // Nose
+  ctx.strokeStyle = '#a07040'; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.moveTo(w*0.50, h*0.37); ctx.quadraticCurveTo(w*0.545, h*0.43, w*0.50, h*0.45); ctx.stroke();
+  ctx.fillStyle = '#a07040';
+  ctx.beginPath(); ctx.ellipse(w*0.465, h*0.45, w*0.023, h*0.011, 0, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(w*0.535, h*0.45, w*0.023, h*0.011, 0, 0, Math.PI*2); ctx.fill();
+
+  // Mouth
+  ctx.strokeStyle = '#8a5030'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(w*0.42, h*0.47); ctx.quadraticCurveTo(w*0.50, h*0.495, w*0.58, h*0.47); ctx.stroke();
+
+  // Mustache
+  ctx.fillStyle = '#2a1808';
+  ctx.beginPath();
+  ctx.moveTo(w*0.38, h*0.465); ctx.quadraticCurveTo(w*0.50, h*0.498, w*0.62, h*0.465);
+  ctx.quadraticCurveTo(w*0.50, h*0.454, w*0.38, h*0.465); ctx.fill();
+
+  // Goatee / pointed beard
+  ctx.fillStyle = '#2a1808';
+  ctx.beginPath();
+  ctx.moveTo(w*0.38, h*0.50); ctx.quadraticCurveTo(w*0.34, h*0.585, w*0.50, h*0.63);
+  ctx.quadraticCurveTo(w*0.66, h*0.585, w*0.62, h*0.50);
+  ctx.quadraticCurveTo(w*0.50, h*0.575, w*0.38, h*0.50); ctx.fill();
+
+  ctx.restore();  // remove clip
+  ctx.restore();  // remove translate + globalAlpha
+}
+
+function drawKeplerOverlay(alpha, quote) {
+  const PW = 108, PH = 150;
+  const bubbleW = Math.min(330, W - PW - 60);
+  const quoteFont = '13px Georgia, serif';
+  const lineH = 18;
+  const lines = wrapText(quote, bubbleW - 24, quoteFont);
+  const bubbleH = lines.length * lineH + 94;
+
+  const totalW = PW + 18 + bubbleW;
+  const startX = Math.max(10, W / 2 - totalW / 2);
+  const startY = 10;
+
+  const px = startX;
+  const py = startY + 22;
+
+  const bx = px + PW + 18;
+  const by = py;
+  const br = 10;
+
+  const tailOff = Math.max(br + 18, Math.min(bubbleH - br - 18, PH * 0.50));
+  const tailY   = by + tailOff;
+
+  // "Johannes Kepler says" label
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = '#f0d890';
+  ctx.font = 'italic bold 14px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.shadowColor = 'rgba(0,0,0,0.8)';
+  ctx.shadowBlur = 5;
+  ctx.fillText('Johannes Kepler says', px + PW / 2, startY + 15);
+  ctx.restore();
+
+  // Portrait
+  drawKeplerPortrait(px, py, PW, PH, alpha);
+
+  // Speech bubble (rounded rect with left-pointing tail)
+  ctx.save();
+  ctx.globalAlpha = alpha * 0.97;
+  ctx.fillStyle = '#f5f0de';
+  ctx.strokeStyle = '#8b7030';
+  ctx.lineWidth = 2;
+  ctx.shadowColor = 'rgba(0,0,0,0.45)';
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.moveTo(bx + br, by);
+  ctx.lineTo(bx + bubbleW - br, by);
+  ctx.arcTo(bx + bubbleW, by,           bx + bubbleW, by + br,           br);
+  ctx.lineTo(bx + bubbleW, by + bubbleH - br);
+  ctx.arcTo(bx + bubbleW, by + bubbleH, bx + bubbleW - br, by + bubbleH, br);
+  ctx.lineTo(bx + br, by + bubbleH);
+  ctx.arcTo(bx, by + bubbleH, bx, by + bubbleH - br, br);
+  ctx.lineTo(bx, tailY + 13);
+  ctx.lineTo(bx - 18, tailY);
+  ctx.lineTo(bx, tailY - 13);
+  ctx.lineTo(bx, by + br);
+  ctx.arcTo(bx, by, bx + br, by, br);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  // Text inside bubble
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.textBaseline = 'top';
+  let ty = by + 12;
+
+  ctx.fillStyle = '#2a1a08';
+  ctx.font = quoteFont;
+  ctx.textAlign = 'left';
+  for (const line of lines) {
+    ctx.fillText(line, bx + 12, ty);
+    ty += lineH;
+  }
+
+  // Separator
+  ty += 6;
+  ctx.strokeStyle = '#c0a050';
   ctx.lineWidth = 1;
-  ctx.setLineDash([3, 3]);
-
-  // Incident angle arc (between normal and incoming ray direction reversed)
-  const incomingReversed = incAngle + Math.PI;
-  ctx.strokeStyle = 'rgba(255,220,80,0.7)';
   ctx.beginPath();
-  ctx.arc(cx, cy, arcR, nAngle, incomingReversed > nAngle ? incomingReversed : incomingReversed + 2 * Math.PI, false);
+  ctx.moveTo(bx + 12, ty); ctx.lineTo(bx + bubbleW - 12, ty);
   ctx.stroke();
+  ty += 10;
 
-  // Reflected angle arc (between normal and reflected ray direction)
-  ctx.strokeStyle = 'rgba(80,200,255,0.7)';
-  ctx.beginPath();
-  ctx.arc(cx, cy, arcR, nAngle, reflAngle, reflAngle >= nAngle);
-  ctx.stroke();
+  // "The password is:"
+  ctx.fillStyle = '#4a3010';
+  ctx.font = 'italic 13px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('The password is:', bx + bubbleW / 2, ty);
+  ty += 22;
 
-  ctx.setLineDash([]);
+  // "catoptrics"
+  ctx.fillStyle = '#5a1800';
+  ctx.font = 'bold 26px "Palatino Linotype", Palatino, Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('catoptrics', bx + bubbleW / 2, ty);
+
+  ctx.textBaseline = 'alphabetic';
   ctx.restore();
 }
 
@@ -537,8 +892,8 @@ function draw() {
 
   drawIceCream(ctx, cone.x, cone.y);
 
-  const tipPt = { x: cone.x, y: cone.y + TIP_DY };
-  const topPt = { x: cone.x, y: cone.y + TOP_DY };
+  const tipPt = { x: cone.x,           y: cone.y + TIP_DY };
+  const topPt = { x: cone.x,           y: cone.y + TOP_DY };
 
   // Build list of mirrors to simulate
   const active = [...mirrors];
@@ -546,9 +901,8 @@ function draw() {
     active.push(drag.mirror);
   }
 
-  const showAngles = showReflAnglesChk && showReflAnglesChk.checked;
-
   // For each mirror: compute rays, draw them, draw ghost image
+  const allHits = [];
   for (const m of active) {
     const tipRay = computeRay(tipPt, m);
     const topRay = computeRay(topPt, m);
@@ -575,20 +929,27 @@ function draw() {
       drawSegment(m.cx, m.cy, far.x, far.y);
     }
 
-    // ── Reflection angle arcs ──
-    if (showAngles) {
-      drawReflectionAngles(m, tipRay.toMirrorDir, tipRay.reflDir, tipRay.n);
-    }
-
     // ── Ghost image on screen ──
     if (tipRay.screenHit && topRay.screenHit) {
       drawGhostIceCream(tipRay.screenHit, topRay.screenHit);
     }
+    allHits.push({ tipHit: tipRay.screenHit, topHit: topRay.screenHit });
   }
 
-  // Draw placed mirrors (on top of rays)
+  // Kepler check + smooth fade
+  checkKeplerCondition(allHits);
+  keplerState.alpha += ((keplerState.active ? 1 : 0) - keplerState.alpha) * 0.06;
+
+  // Reflection angles overlay
+  if (showReflAngles) drawReflAngles(active);
+
+  // Draw placed mirrors + their rotate buttons (on top of rays)
+  rotBtns = [];
   for (const m of mirrors) {
     drawMirror(m, true);
+    const { ccwX, ccwY, cwX, cwY } = drawRotateButtons(m);
+    rotBtns.push({ mirrorId: m.id, dir: -1, x: ccwX, y: ccwY });
+    rotBtns.push({ mirrorId: m.id, dir: +1, x:  cwX, y:  cwY });
   }
 
   // Draw move-dragged mirror
@@ -622,6 +983,9 @@ function draw() {
   ctx.arc(topPt.x, topPt.y, 3, 0, Math.PI * 2);
   ctx.fill();
 
+  // Kepler overlay (on top of everything)
+  if (keplerState.alpha > 0.005) drawKeplerOverlay(keplerState.alpha, keplerState.quote);
+
   requestAnimationFrame(draw);
 }
 
@@ -646,7 +1010,15 @@ function dist2(ax, ay, bx, by) {
 function onDown(e) {
   const pos = getPos(e);
 
-  // 1. Placed mirrors (reverse = topmost first)
+  // 1. Mirror rotate buttons
+  for (const btn of rotBtns) {
+    if (dist2(pos.x, pos.y, btn.x, btn.y) <= BTN_R + 2) {
+      startRotateHold(btn.mirrorId, btn.dir);
+      return;
+    }
+  }
+
+  // 2. Placed mirrors (reverse = topmost first)
   for (let i = mirrors.length - 1; i >= 0; i--) {
     const m  = mirrors[i];
     const e1 = mirrorEnd1(m);
@@ -669,19 +1041,20 @@ function onDown(e) {
     }
   }
 
-  // 2. Ice cream cone
+  // 3. Ice cream cone
   if (dist2(pos.x, pos.y, cone.x, cone.y) < 30) {
     coneDrag = { offsetX: pos.x - cone.x, offsetY: pos.y - cone.y };
     return;
   }
 
-  // 3. Mirror supply box → create new mirror
+  // 4. Mirror supply box → create new mirror
   if (isOverBox(pos.x, pos.y)) {
     drag = {
       mode: 'move',
       mirror: { id: nextId++, cx: pos.x, cy: pos.y, angle: Math.PI / 2 },
       offsetX: 0, offsetY: 0
     };
+    return;
   }
 }
 
@@ -713,6 +1086,7 @@ function onMove(e) {
 }
 
 function onUp(e) {
+  stopRotateHold();
   if (coneDrag) { coneDrag = null; return; }
 
   if (!drag) return;
@@ -736,6 +1110,9 @@ canvas.addEventListener('touchmove',  e => { e.preventDefault(); onMove(e); }, {
 canvas.addEventListener('touchend',   e => { e.preventDefault(); onUp(e);   }, { passive: false });
 
 window.addEventListener('resize', resize);
+document.getElementById('showReflAngles').addEventListener('change', e => {
+  showReflAngles = e.target.checked;
+});
 resize();
 draw();
 </script>
